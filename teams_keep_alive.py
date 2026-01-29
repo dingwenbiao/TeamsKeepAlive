@@ -4,6 +4,17 @@ import threading
 import time
 import pyautogui
 from datetime import datetime
+import platform
+
+# Windows-specific imports for preventing sleep/screensaver
+if platform.system() == "Windows":
+    import ctypes
+    from ctypes import wintypes
+    SPI_GETSCREENSAVEACTIVE = 16
+    SPI_SETSCREENSAVEACTIVE = 17
+    ES_CONTINUOUS = 0x80000000
+    ES_SYSTEM_REQUIRED = 0x00000001
+    ES_DISPLAY_REQUIRED = 0x00000002
 
 class TeamsKeepAliveApp:
     def __init__(self, root):
@@ -143,6 +154,19 @@ class TeamsKeepAliveApp:
         # 启动后台线程
         self.thread = threading.Thread(target=self.keep_alive_loop, daemon=True)
         self.thread.start()
+        # Windows: prevent system sleep / display off and disable screensaver for current user
+        if platform.system() == "Windows":
+            try:
+                # prevent sleep/display off
+                ctypes.windll.kernel32.SetThreadExecutionState(
+                    ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+                )
+                # store current screensaver state and disable it
+                self._prev_screensaver = wintypes.BOOL()
+                ctypes.windll.user32.SystemParametersInfoW(SPI_GETSCREENSAVEACTIVE, 0, ctypes.byref(self._prev_screensaver), 0)
+                ctypes.windll.user32.SystemParametersInfoW(SPI_SETSCREENSAVEACTIVE, 0, None, 0)
+            except Exception:
+                pass
         
         messagebox.showinfo("成功", f"已启动！将每{self.interval}秒模拟一次用户活动")
     
@@ -157,6 +181,15 @@ class TeamsKeepAliveApp:
         self.time_label.config(text="")
         
         messagebox.showinfo("成功", "已停止保活")
+        # Windows: restore sleep/screensaver settings
+        if platform.system() == "Windows":
+            try:
+                ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS)
+                if hasattr(self, "_prev_screensaver"):
+                    val = 1 if self._prev_screensaver.value else 0
+                    ctypes.windll.user32.SystemParametersInfoW(SPI_SETSCREENSAVEACTIVE, val, None, 0)
+            except Exception:
+                pass
     
     def keep_alive_loop(self):
         """保活循环"""
@@ -172,6 +205,14 @@ class TeamsKeepAliveApp:
                 # 更新时间戳
                 current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 self.time_label.config(text=f"最后活动: {current_time}")
+                # Windows: refresh execution state to prevent sleep/display off while running
+                if platform.system() == "Windows":
+                    try:
+                        ctypes.windll.kernel32.SetThreadExecutionState(
+                            ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+                        )
+                    except Exception:
+                        pass
                 
                 # 等待指定的间隔时间
                 time.sleep(self.interval)
